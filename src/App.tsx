@@ -279,7 +279,6 @@ function SocDial({ value, label }: { value: number; label: string }) {
     <div className={`soc-dial ${tone}`} style={style} role="img" aria-label={`${label} ${formatNumber(value)} percent`}>
       <div>
         <strong>{formatNumber(value)}<small>%</small></strong>
-        <span>{label}</span>
       </div>
     </div>
   )
