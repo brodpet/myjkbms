@@ -801,7 +801,7 @@ function useElementWidth<T extends HTMLElement>() {
 
 // Electricity price used for the savings estimate; kept per browser since the site has no write access
 const RATE_STORAGE_KEY = 'myjkbms.ratePerKwh'
-const DEFAULT_RATE_PER_KWH = 10
+const DEFAULT_RATE_PER_KWH = 10.5
 
 function readRate() {
   try {
