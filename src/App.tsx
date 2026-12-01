@@ -5,7 +5,6 @@ import './App.css'
 const BROKER = 'wss://mqtt.automationph.si/mqtt'
 const USERNAME = 'dashboard'
 const PASSWORD = 'brodpet18'
-const EXPECTED_UPDATE_SECONDS = 5
 const STALE_SECONDS = 120
 const CELLS_PER_PACK = 16
 const TOTAL_BATTERY_CAPACITY_AH = 314
@@ -180,7 +179,7 @@ function formatNumber(value: number | null | undefined, digits = 0) {
 }
 
 function getAge(data: PackData | undefined, now: number) {
-  return data ? Math.floor((now - data.updatedAt) / 1000) : null
+  return data ? Math.max(0, Math.floor((now - data.updatedAt) / 1000)) : null
 }
 
 function isStale(data: PackData | undefined, now: number) {
@@ -274,16 +273,14 @@ function MetricTile({ label, value, helper, tone }: { label: string; value: stri
 
 function SocDial({ value, label }: { value: number; label: string }) {
   const safeValue = Math.max(0, Math.min(100, value || 0))
-  const socColor = safeValue >= 60 ? '#35eb86' : safeValue >= 30 ? '#ffb020' : '#ff5252'
-  const style = { '--soc': `${safeValue * 3.6}deg`, '--soc-color': socColor } as CSSProperties
+  const tone = safeValue >= 60 ? 'good' : safeValue >= 30 ? 'warning' : 'danger'
+  const style = { '--soc': `${safeValue * 3.6}deg` } as CSSProperties
   return (
-    <div className="soc-dial-wrap">
-      <div className="soc-dial" style={style}>
-        <div>
-          <strong>{formatNumber(value)}%</strong>
-        </div>
+    <div className={`soc-dial ${tone}`} style={style} role="img" aria-label={`${label} ${formatNumber(value)} percent`}>
+      <div>
+        <strong>{formatNumber(value)}<small>%</small></strong>
+        <span>{label}</span>
       </div>
-      <span>{label}</span>
     </div>
   )
 }
@@ -317,9 +314,9 @@ function HeaderBar({ status, tone, now, view }: {
         <h1>{view === 'inverter' ? 'Inverter Command Deck' : 'JK BMS Command Deck'}</h1>
       </div>
       <div className="top-actions">
-        <nav className="pack-tabs view-tabs" aria-label="Dashboard views">
-          <a className={view === 'battery' ? 'active' : ''} href="#battery">Battery</a>
-          <a className={view === 'inverter' ? 'active' : ''} href="#inverter">Inverter</a>
+        <nav className="segmented" aria-label="Dashboard views">
+          <a className={view === 'battery' ? 'active' : ''} aria-current={view === 'battery' ? 'page' : undefined} href="#battery">Battery</a>
+          <a className={view === 'inverter' ? 'active' : ''} aria-current={view === 'inverter' ? 'page' : undefined} href="#inverter">Inverter</a>
         </nav>
         <StatusPill label={status} tone={tone} />
         <span className="clock-readout">{formatTime(now)}</span>
@@ -339,67 +336,48 @@ function BatteryEstimate({ totalPower, remainingAh }: { totalPower: number; rema
   const estimate = missingData ? null : isCharging ? chargeWh / totalPower : Math.max(0, remainingWh - reserveWh) / Math.abs(totalPower)
 
   return (
-    <div className="battery-estimate">
-      <span>{isCharging ? 'Estimated full charge' : totalPower < -50 ? 'Estimated discharge' : 'Battery estimate'}</span>
+    <div className="estimate">
+      <span>{isCharging ? 'Full in' : totalPower < -50 ? 'Reserve (20%) in' : 'Estimate'}</span>
       <strong>{formatDuration(estimate)}</strong>
-      <small>{missingData ? 'Waiting for live power' : `Based on ${totalPower > 0 ? '+' : ''}${formatNumber(totalPower)}W now`}</small>
+      <small>{missingData ? 'Waiting for live power' : 'At the current rate'}</small>
     </div>
   )
 }
 
 function getBatteryState(totalPower: number) {
-  if (totalPower > 50) return { label: 'Charging', tone: 'good', helper: 'Battery bank receiving power' }
-  if (totalPower < -50) return { label: 'Discharging', tone: 'warning', helper: 'Battery bank supplying power' }
-  return { label: 'Idle', tone: 'muted', helper: 'Power flow near zero' }
+  if (totalPower > 50) return { label: 'Charging', tone: 'good' }
+  if (totalPower < -50) return { label: 'Discharging', tone: 'warning' }
+  return { label: 'Idle', tone: 'muted' }
 }
 
-function getBatteryBarCount(soc: number | null) {
-  if (soc === null || soc <= 0) return 0
-  if (soc >= 80) return 4
-  if (soc >= 60) return 3
-  if (soc >= 40) return 2
-  return 1
-}
-
-function BatteryState({ totalPower }: { totalPower: number }) {
-  const state = getBatteryState(totalPower)
-
-  return (
-    <div className={`battery-state ${state.tone}`}>
-      <span>State</span>
-      <strong>{state.label}</strong>
-      <small>{state.helper}</small>
-    </div>
-  )
-}
+const signed = (value: number, digits = 0) => `${value > 0 ? '+' : ''}${formatNumber(value, digits)}`
 
 function WeatherCard({ weather, status }: { weather: WeatherData | null; status: string }) {
   const weatherIcon = weather ? getWeatherIcon(weather.weatherCode, weather.isDay) : 'cloud'
 
+  const windowTone = !weather || !weather.isDay ? 'muted' : weather.weatherCode >= 61 || weather.cloudCover >= 75 ? 'warning' : 'good'
+
   return (
-    <div className="weather-card">
+    <section className="card weather-card" aria-label={`${WEATHER_LOCATION} weather`}>
+      <div className="card-head">
+        <span className="eyebrow">{WEATHER_LOCATION}</span>
+        <span className="muted">{weather ? `Updated ${formatWeatherTime(new Date(weather.fetchedAt).toISOString())}` : status}</span>
+      </div>
       <div className="weather-main">
         <span className={`weather-icon ${weatherIcon}`} aria-hidden="true" />
         <div>
-          <small>{WEATHER_LOCATION} weather</small>
-          <strong>{weather ? `${formatNumber(weather.temperature)}C` : '--'}</strong>
-          <em>{weather ? getWeatherLabel(weather.weatherCode) : status}</em>
+          <strong>{weather ? formatNumber(weather.temperature) : '--'}<small>°C</small></strong>
+          <span>{weather ? `${getWeatherLabel(weather.weatherCode)} · feels ${formatNumber(weather.apparentTemperature)}°C` : status}</span>
         </div>
       </div>
-
-      <div className="weather-chips">
-        <span>Feels {weather ? `${formatNumber(weather.apparentTemperature)}C` : '--'}</span>
-        <span>Humidity {weather ? `${formatNumber(weather.humidity)}%` : '--'}</span>
-        <span>Wind {weather ? `${formatNumber(weather.windSpeed)} km/h` : '--'}</span>
-      </div>
-
-      <div className="solar-window">
-        <strong>{getChargingWindow(weather)}</strong>
-        <span>UV {weather?.uvIndex !== null && weather?.uvIndex !== undefined ? formatNumber(weather.uvIndex, 1) : '--'}</span>
-        <span>{formatWeatherTime(weather?.sunrise ?? null)} / {formatWeatherTime(weather?.sunset ?? null)}</span>
-        <span>Updated {weather ? formatWeatherTime(new Date(weather.fetchedAt).toISOString()) : '--'}</span>
-      </div>
-    </div>
+      <StatusPill label={getChargingWindow(weather)} tone={windowTone} />
+      <dl className="weather-facts">
+        <div><dt>Humidity</dt><dd>{weather ? `${formatNumber(weather.humidity)}%` : '--'}</dd></div>
+        <div><dt>Wind</dt><dd>{weather ? `${formatNumber(weather.windSpeed)} km/h` : '--'}</dd></div>
+        <div><dt>UV max</dt><dd>{weather?.uvIndex !== null && weather?.uvIndex !== undefined ? formatNumber(weather.uvIndex, 1) : '--'}</dd></div>
+        <div><dt>Sun</dt><dd>{formatWeatherTime(weather?.sunrise ?? null)}–{formatWeatherTime(weather?.sunset ?? null)}</dd></div>
+      </dl>
+    </section>
   )
 }
 
@@ -413,25 +391,26 @@ function BatteryDeck({ averageVoltage, totalSoc, totalCurrent, totalPower, remai
   weatherStatus: string
 }) {
   const state = getBatteryState(totalPower)
-  const batteryBars = getBatteryBarCount(totalSoc)
 
   return (
-    <section className="battery-deck" aria-label="Battery bank status">
-      <div className={`flow-node battery-node ${state.tone}`}>
-        <span className={`battery-icon bars-${batteryBars}`} aria-label={`${batteryBars} battery bars`}>
-          {Array.from({ length: 4 }, (_, index) => (
-            <i className={index < batteryBars ? 'active' : ''} key={index} />
-          ))}
-        </span>
-        <div>
-          <small>Battery Bank</small>
-          <strong>{averageVoltage !== null ? `${formatNumber(averageVoltage, 2)}V` : '--'}</strong>
-          <em>{averageVoltage !== null ? `${totalCurrent > 0 ? '+' : ''}${formatNumber(totalCurrent, 1)}A` : '--'} &nbsp; {totalPower > 0 ? '+' : ''}{formatNumber(totalPower)}W</em>
+    <section className="overview" aria-label="Battery bank status">
+      <div className="card battery-hero">
+        <SocDial value={totalSoc ?? Number.NaN} label="SOC" />
+        <div className="battery-hero-body">
+          <div className="card-head">
+            <span className="eyebrow">Battery bank</span>
+            <StatusPill label={state.label} tone={state.tone} />
+          </div>
+          <strong className="hero-power">{signed(totalPower)}<small>W</small></strong>
+          <dl className="hero-readings">
+            <div><dt>Voltage</dt><dd>{averageVoltage !== null ? `${formatNumber(averageVoltage, 2)} V` : '--'}</dd></div>
+            <div><dt>Current</dt><dd>{averageVoltage !== null ? `${signed(totalCurrent, 1)} A` : '--'}</dd></div>
+            <div><dt>Remaining</dt><dd>{formatNumber(remainingAh, 1)} / {TOTAL_BATTERY_CAPACITY_AH} Ah</dd></div>
+          </dl>
+          <BatteryEstimate totalPower={totalPower} remainingAh={remainingAh} />
         </div>
       </div>
-      <BatteryState totalPower={totalPower} />
       <WeatherCard weather={weather} status={weatherStatus} />
-      <BatteryEstimate totalPower={totalPower} remainingAh={remainingAh} />
     </section>
   )
 }
@@ -482,62 +461,41 @@ function PackPanel({ name, data, now, selectedView, onSelect }: {
 }) {
   const health = getPackHealth(data, now)
   const age = getAge(data, now)
-  const countdown = age !== null ? Math.max(0, EXPECTED_UPDATE_SECONDS - age) : null
   const cells = data?.cells ?? Array(CELLS_PER_PACK).fill(0)
   const liveCells = cells.filter(value => value > 0)
   const avgCell = liveCells.length ? liveCells.reduce((sum, value) => sum + value, 0) / liveCells.length : null
 
   return (
-    <section className="pack-panel">
+    <section className="card pack-panel">
       <div className="panel-header">
         <div>
-          <span className="eyebrow">Active pack</span>
-          <h2>{name === 'all' ? 'All Battery Packs' : PACK_LABELS[name] ?? name}</h2>
+          <span className="eyebrow">{CELLS_PER_PACK}-cell voltage map{age !== null ? ` · ${age}s ago` : ''}</span>
+          <h2>{name === 'all' ? 'Battery pack' : PACK_LABELS[name] ?? name}</h2>
         </div>
         <div className="panel-actions">
           <StatusPill label={health.label} tone={health.tone} />
-          <PackSelector selectedView={selectedView} onSelect={onSelect} />
+          {PACKS.length > 1 && <PackSelector selectedView={selectedView} onSelect={onSelect} />}
         </div>
       </div>
 
       {data ? (
-        <>
-          <div className="pack-hero command-panel">
-            <SocDial value={data.soc} label="SOC" />
-            <div className="pack-readings">
-              <MetricTile label="Voltage" value={`${formatNumber(data.voltage, 2)}V`} />
-              <MetricTile label="Current" value={`${data.current > 0 ? '+' : ''}${formatNumber(data.current, 1)}A`} tone={data.current < 0 ? 'warning' : 'good'} />
-              <MetricTile label="Power" value={`${formatNumber(data.power)}W`} />
-              <MetricTile label="Avg cell voltage" value={avgCell !== null ? `${formatNumber(avgCell, 3)}V` : '--'} />
-              <MetricTile label="Delta (max - min)" value={`${formatNumber(data.delta_cell * 1000)}mV`} tone={data.delta_cell > 0.05 ? 'warning' : 'good'} />
-              <MetricTile label="Remaining" value={`${formatNumber(data.capacity, 1)}Ah`} />
-            </div>
-
-            <div className="cell-section">
-              <div className="section-heading">
-                <div>
-                  <span className="eyebrow">48V pack</span>
-                  <h3>{CELLS_PER_PACK}-cell voltage map</h3>
-                </div>
-                <span>{age !== null ? `Last ${age}s ago` : 'Waiting'}</span>
-              </div>
-              <CellMap cells={cells} />
-              <div className="cell-legend">
-                <span><i className="legend-min" />Lowest cell</span>
-                <span><i className="legend-max" />Highest cell</span>
-                <span><i className="legend-normal" />Other cells</span>
-              </div>
+        <div className="pack-body">
+          <div>
+            <CellMap cells={cells} />
+            <div className="legend">
+              <span><i className="legend-min" />Lowest cell</span>
+              <span><i className="legend-max" />Highest cell</span>
             </div>
           </div>
-
-          <div className="detail-strip">
-            <MetricTile label="Health" value={health.label} tone={health.tone} helper="SOH not measured" />
-            <MetricTile label="Cycles" value={formatNumber(data.cycles)} helper="Charge cycles" />
-            <MetricTile label="MOSFET temp" value={`${formatNumber(data.mosfet_temp, 1)}C`} tone={data.mosfet_temp > 60 ? 'warning' : ''} />
-            <MetricTile label="Temperatures" value={`${formatNumber(data.temp1, 1)}C / ${formatNumber(data.temp2, 1)}C`} />
-            <MetricTile label="Next update" value={countdown !== null ? `${countdown}s` : '--'} helper={age !== null ? `Last ${age}s ago` : 'Waiting'} />
-          </div>
-        </>
+          <dl className="pack-stats">
+            <div><dt>Average cell</dt><dd>{avgCell !== null ? `${formatNumber(avgCell, 3)} V` : '--'}</dd></div>
+            <div className={data.delta_cell > 0.05 ? 'warning' : ''}><dt>Cell delta</dt><dd>{formatNumber(data.delta_cell * 1000)} mV</dd></div>
+            <div><dt>Lowest / highest</dt><dd>{formatNumber(data.min_cell, 3)} / {formatNumber(data.max_cell, 3)} V</dd></div>
+            <div className={data.mosfet_temp > 60 ? 'warning' : ''}><dt>MOSFET</dt><dd>{formatNumber(data.mosfet_temp, 1)} °C</dd></div>
+            <div><dt>Pack sensors</dt><dd>{formatNumber(data.temp1, 1)} / {formatNumber(data.temp2, 1)} °C</dd></div>
+            <div><dt>Charge cycles</dt><dd>{formatNumber(data.cycles)}</dd></div>
+          </dl>
+        </div>
       ) : (
         <div className="empty-panel">
           <strong>Waiting for {name === 'all' ? 'battery pack data' : PACK_LABELS[name] ?? name}</strong>
@@ -563,11 +521,11 @@ function AlertsPanel({ packs, now }: { packs: PackMap; now: number }) {
   })
 
   return (
-    <aside className="side-panel">
-      <div className="section-heading">
+    <aside className="card alerts-panel">
+      <div className="panel-header">
         <div>
           <span className="eyebrow">Watchlist</span>
-          <h3>Alerts</h3>
+          <h2>Alerts</h2>
         </div>
         <StatusPill label={alerts.length ? `${alerts.length} active` : 'Clear'} tone={alerts.length ? 'warning' : 'good'} />
       </div>
@@ -594,11 +552,11 @@ function InverterPanel({ data, now }: { data: InverterData | null; now: number }
   const batteryState = batteryPower === null ? 'Waiting' : batteryPower > 50 ? 'Charging' : batteryPower < -50 ? 'Discharging' : 'Idle'
 
   return (
-    <section className="inverter-panel" aria-label="Inverter">
-      <div className="section-heading">
+    <section className="card inverter-panel" aria-label="Inverter">
+      <div className="panel-header">
         <div>
           <span className="eyebrow">ECG Solax 12kW · via ESP32 Bluetooth</span>
-          <h3>Inverter</h3>
+          <h2>Inverter</h2>
         </div>
         <div className="inverter-status">
           <span>{age !== null ? `Last ${age}s ago` : 'No reading yet'}</span>
@@ -610,26 +568,25 @@ function InverterPanel({ data, now }: { data: InverterData | null; now: number }
         <div className="inverter-grid">
           <MetricTile
             label="Solar PV"
-            value={`${formatNumber(data.pv_power)}W`}
-            helper={`PV1 ${formatNumber(data.pv1_power)}W · PV2 ${formatNumber(data.pv2_power)}W`}
-            tone={(data.pv_power ?? 0) > 0 ? 'good' : ''}
-          />
-          <MetricTile
-            label="Battery (inverter)"
-            value={`${batteryPower !== null && batteryPower > 0 ? '+' : ''}${formatNumber(batteryPower)}W`}
-            helper={`${batteryState} · ${formatNumber(data.battery_voltage, 1)}V`}
-            tone={batteryPower !== null && batteryPower < -50 ? 'warning' : 'good'}
+            value={`${formatNumber(data.pv_power)} W`}
+            helper={`PV1 ${formatNumber(data.pv1_power)} W · PV2 ${formatNumber(data.pv2_power)} W`}
+            tone="pv"
           />
           <MetricTile
             label="House load"
-            value={`${formatNumber(data.load_power)}W`}
-            helper={`${formatNumber(data.load_voltage, 0)}V / ${formatNumber(data.load_frequency, 1)}Hz`}
+            value={`${formatNumber(data.load_power)} W`}
+            helper={`${formatNumber(data.load_voltage, 0)} V · ${formatNumber(data.load_frequency, 1)} Hz`}
+            tone="load"
           />
-          <MetricTile label="Grid" value="Off-grid" helper="Not connected" />
-          <MetricTile label="PV today" value={`${formatNumber(data.pv_energy_today, 2)}kWh`} helper={`Total ${formatNumber(data.pv_energy_total, 1)}kWh`} />
-          <MetricTile label="Load today" value={`${formatNumber(data.load_energy_today, 2)}kWh`} helper={`Total ${formatNumber(data.load_energy_total, 1)}kWh`} />
-          <MetricTile label="Inverter SOC" value={`${formatNumber(data.battery_soc)}%`} helper="Voltage estimate, BMS SOC is above" />
-          <MetricTile label="Battery current" value={`${(data.battery_current ?? 0) > 0 ? '+' : ''}${formatNumber(data.battery_current, 1)}A`} helper="Inverter side, + is charging" />
+          <MetricTile
+            label="Battery (inverter side)"
+            value={`${batteryPower !== null ? signed(batteryPower) : '--'} W`}
+            helper={`${batteryState} · ${formatNumber(data.battery_voltage, 1)} V`}
+            tone="battery"
+          />
+          <MetricTile label="PV today" value={`${formatNumber(data.pv_energy_today, 2)} kWh`} helper="Inverter counter" tone="pv" />
+          <MetricTile label="Load today" value={`${formatNumber(data.load_energy_today, 2)} kWh`} helper="Inverter counter" tone="load" />
+          <MetricTile label="Grid" value="Off-grid" helper="Nothing bought or sold" />
         </div>
       ) : (
         <div className="empty-panel">
@@ -741,12 +698,13 @@ function EnergyChart({ labels, lines, tooltip, minValue = 0, rightAxisLabel }: {
   rightAxisLabel?: (value: number) => string
 }) {
   const [selected, setSelected] = useState<number | null>(null)
-  const width = 900
-  const height = 300
-  const left = 48
-  const right = rightAxisLabel ? 64 : 18
+  const [wrapRef, measured] = useElementWidth<HTMLDivElement>()
+  const width = Math.max(300, measured)
+  const height = width < 640 ? 240 : 300
+  const left = 44
+  const right = rightAxisLabel ? 56 : 14
   const top = 16
-  const bottom = 40
+  const bottom = 32
   const values = liveValues(lines.filter(line => !line.rightAxis))
   const max = Math.max(1, ...values)
   const min = Math.min(minValue, ...values)
@@ -759,15 +717,20 @@ function EnergyChart({ labels, lines, tooltip, minValue = 0, rightAxisLabel }: {
   const x = (index: number) => left + (labels.length <= 1 ? (width - left - right) / 2 : (index * (width - left - right)) / (labels.length - 1))
   const y = (value: number) => top + ((upper - value) / (upper - lower)) * (height - top - bottom)
   const yRight = (value: number) => top + (1 - value / rightUpper) * (height - top - bottom)
-  const labelEvery = Math.ceil(labels.length / 8)
+  const rawEvery = Math.ceil(labels.length / Math.max(3, Math.floor((width - left - right) / 72)))
+  // Clock labels step in whole hours: 5-minute slots in multiples of 12, hourly labels in 1/2/3/6
+  const clockSteps = labels.length === 288 ? [12, 24, 36, 72] : labels.length === 24 ? [1, 2, 3, 6] : null
+  const labelEvery = clockSteps?.find(step => step >= rawEvery) ?? rawEvery
+  const showLastLabel = (labels.length - 1) % labelEvery > labelEvery / 2
   const column = labels.length > 1 ? (width - left - right) / (labels.length - 1) : width - left - right
   const tip = selected !== null && selected < labels.length ? tooltip(selected) : null
-  const tipWidth = 300
+  const tipWidth = Math.min(290, width - left - right)
   const tipHeight = 30 + (tip?.rows.length ?? 0) * 22
-  const tipX = selected !== null && x(selected) + 14 + tipWidth > width - right ? x(selected) - 14 - tipWidth : x(selected ?? 0) + 14
+  const tipX = Math.max(left, selected !== null && x(selected) + 14 + tipWidth > width - right ? x(selected) - 14 - tipWidth : x(selected ?? 0) + 14)
 
   return (
-    <svg className="energy-chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="Energy history chart, hover or tap a point for details" onMouseLeave={() => setSelected(null)}>
+    <div className="chart-wrap" ref={wrapRef}>
+    <svg className="energy-chart" viewBox={`0 0 ${width} ${height}`} width={width} height={height} role="img" aria-label="Energy history chart, hover or tap a point for details" onMouseLeave={() => setSelected(null)}>
       {Array.from({ length: gridCount + 1 }, (_, i) => lower + i * step).map((value, i) => (
         <g key={value}>
           <line className={value === 0 && lower < 0 ? 'chart-zero' : 'chart-grid'} x1={left} x2={width - right} y1={y(value)} y2={y(value)} />
@@ -781,8 +744,8 @@ function EnergyChart({ labels, lines, tooltip, minValue = 0, rightAxisLabel }: {
           )}
         </g>
       ))}
-      {labels.map((label, index) => (index % labelEvery === 0 || index === labels.length - 1) && (
-        <text className="chart-axis" key={label} x={x(index)} y={height - 14} textAnchor="middle">{label}</text>
+      {labels.map((label, index) => (index % labelEvery === 0 || (showLastLabel && index === labels.length - 1)) && (
+        <text className="chart-axis" key={label} x={x(index)} y={height - 10} textAnchor="middle">{label}</text>
       ))}
       {lines.map(line => {
         const scale = line.rightAxis ? yRight : y
@@ -790,8 +753,8 @@ function EnergyChart({ labels, lines, tooltip, minValue = 0, rightAxisLabel }: {
         return (
           <g className={line.className} key={line.className}>
             <polyline className="chart-line" points={points.filter(point => point !== null).map(point => point.join(',')).join(' ')} />
-            {points.map((point, index) => point && (labels.length <= 60 || index === selected) && (
-              <circle className="chart-point" cx={point[0]} cy={point[1]} r={index === selected ? 6 : 4} key={index} />
+            {points.map((point, index) => point && (labels.length <= 31 || index === selected) && (
+              <circle className="chart-point" cx={point[0]} cy={point[1]} r={index === selected ? 5 : 3} key={index} />
             ))}
           </g>
         )
@@ -819,7 +782,21 @@ function EnergyChart({ labels, lines, tooltip, minValue = 0, rightAxisLabel }: {
         </g>
       )}
     </svg>
+    </div>
   )
+}
+
+function useElementWidth<T extends HTMLElement>() {
+  const ref = useRef<T>(null)
+  const [width, setWidth] = useState(900)
+  useEffect(() => {
+    const element = ref.current
+    if (!element) return
+    const observer = new ResizeObserver(([entry]) => setWidth(Math.round(entry.contentRect.width)))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+  return [ref, width] as const
 }
 
 // Electricity price used for the savings estimate; kept per browser since the site has no write access
@@ -864,52 +841,45 @@ function EnergyPanel({ history }: { history: EnergyHistory | null }) {
     }
   }
   const firstDay = history ? Object.keys(history.days).sort()[0] : undefined
-  const totals: [string, number | undefined][] = [
-    ['PV generation', series.totals?.pv],
-    ['Load consumption', series.totals?.load],
-    ['Electricity purchased', series.totals ? 0 : undefined],
-    ['Electricity sold', series.totals ? 0 : undefined],
-  ]
 
   return (
-    <section className="pack-panel energy-panel" aria-label="Energy consumption">
+    <section className="card energy-panel" aria-label="Energy consumption">
       <div className="panel-header">
         <div>
-          <span className="eyebrow">History</span>
-          <h2>Energy consumption</h2>
-          <small className="energy-note">Generation and usage over time. Off-grid, so nothing is bought or sold.</small>
+          <span className="eyebrow">History · off-grid, nothing bought or sold</span>
+          <h2>Energy</h2>
         </div>
-        <nav className="pack-tabs view-tabs" aria-label="Energy period">
-          {(['day', 'month', 'year', 'total'] as const).map(value => (
-            <button className={period === value ? 'active' : ''} key={value} onClick={() => setPeriod(value)}>
-              {value[0].toUpperCase() + value.slice(1)}
-            </button>
-          ))}
-        </nav>
+        <div className="panel-actions">
+          {period !== 'total' && (
+            <label className="date-field">
+              <span>Date</span>
+              <input type="date" value={date} max={localDateString()} onChange={event => event.target.value && setDate(event.target.value)} />
+            </label>
+          )}
+          <nav className="segmented" aria-label="Energy period">
+            {(['day', 'month', 'year', 'total'] as const).map(value => (
+              <button className={period === value ? 'active' : ''} aria-pressed={period === value} key={value} onClick={() => setPeriod(value)}>
+                {value[0].toUpperCase() + value.slice(1)}
+              </button>
+            ))}
+          </nav>
+        </div>
       </div>
 
-      {period !== 'total' && (
-        <label className="energy-date">
-          Date
-          <input type="date" value={date} max={localDateString()} onChange={event => event.target.value && setDate(event.target.value)} />
-        </label>
-      )}
-
-      <div className="energy-totals">
-        {totals.map(([label, value]) => (
-          <div key={label}>
-            <strong>{formatNumber(value, 2)}</strong>
-            <span>{label} (kWh)</span>
-          </div>
-        ))}
-      </div>
-
-      <div className="savings-strip">
-        <div>
-          <span>{savingsLabel}</span>
+      <div className="stat-row">
+        <div className="stat pv">
+          <span><i />PV generation</span>
+          <strong>{formatNumber(series.totals?.pv, 2)}<small>kWh</small></strong>
+        </div>
+        <div className="stat load">
+          <span><i />Load consumption</span>
+          <strong>{formatNumber(series.totals?.load, 2)}<small>kWh</small></strong>
+        </div>
+        <div className="stat savings">
+          <span><i />{savingsLabel}</span>
           <strong>{formatPeso(savingsAmount)}</strong>
         </div>
-        <label>
+        <label className="stat rate">
           <span>Electricity rate</span>
           <span className="rate-input">
             ₱
@@ -922,7 +892,7 @@ function EnergyPanel({ history }: { history: EnergyHistory | null }) {
               onChange={event => changeRate(event.target.value)}
               aria-label="Electricity rate in pesos per kWh"
             />
-            / kWh
+            <small>/ kWh</small>
           </span>
         </label>
       </div>
@@ -969,14 +939,12 @@ function EnergyPanel({ history }: { history: EnergyHistory | null }) {
           }
         }}
       />
-      <div className="cell-legend energy-legend">
+      <div className="legend">
         <span><i className="energy-pv" />PV generation</span>
         <span><i className="energy-load" />Load consumption</span>
         <span><i className="energy-savings" />Savings (₱, right axis)</span>
-        <span><i className="energy-purchased" />Electricity purchased</span>
-        <span><i className="energy-sold" />Electricity sold</span>
       </div>
-      <small className="energy-note centered">
+      <small className="note">
         {history
           ? `Recorded every hour on the server. Month, year, total and savings count from ${firstDay ?? 'today'} onwards.`
           : 'Waiting for energy history from the server.'}
@@ -1000,33 +968,33 @@ function PowerPanel({ days, onShowDate }: { days: Record<string, PowerDay>; onSh
     const live = (values ?? []).filter((value): value is number => value !== null).map(value => value * sign)
     return live.length ? Math.max(0, ...live) : undefined
   }
-  const stats: [string, number | undefined][] = [
-    ['Peak PV', peak(day?.pv)],
-    ['Peak load', peak(day?.load)],
-    ['Max charge', peak(day?.battery)],
-    ['Max discharge', peak(day?.battery, -1)],
+  const stats: [string, number | undefined, string][] = [
+    ['Peak PV', peak(day?.pv), 'pv'],
+    ['Peak load', peak(day?.load), 'load'],
+    ['Max charge', peak(day?.battery), 'battery'],
+    ['Max discharge', peak(day?.battery, -1), 'battery'],
   ]
 
   return (
-    <section className="pack-panel energy-panel" aria-label="Power history">
+    <section className="card energy-panel" aria-label="Power history">
       <div className="panel-header">
         <div>
-          <span className="eyebrow">History · 5-minute averages</span>
-          <h2>Power history</h2>
-          <small className="energy-note">Solar PV, house load and battery power (BMS: above zero charging, below zero discharging).</small>
+          <span className="eyebrow">5-minute averages · battery above zero is charging</span>
+          <h2>Power</h2>
+        </div>
+        <div className="panel-actions">
+          <label className="date-field">
+            <span>Date</span>
+            <input type="date" value={date} max={localDateString()} onChange={event => event.target.value && setDate(event.target.value)} />
+          </label>
         </div>
       </div>
 
-      <label className="energy-date">
-        Date
-        <input type="date" value={date} max={localDateString()} onChange={event => event.target.value && setDate(event.target.value)} />
-      </label>
-
-      <div className="energy-totals">
-        {stats.map(([label, value]) => (
-          <div key={label}>
-            <strong>{formatNumber(value)}</strong>
-            <span>{label} (W)</span>
+      <div className="stat-row">
+        {stats.map(([label, value, tone]) => (
+          <div className={`stat ${tone}`} key={label}>
+            <span><i />{label}</span>
+            <strong>{formatNumber(value)}<small>W</small></strong>
           </div>
         ))}
       </div>
@@ -1057,22 +1025,22 @@ function PowerPanel({ days, onShowDate }: { days: Record<string, PowerDay>; onSh
           }
         }}
       />
-      <div className="cell-legend energy-legend">
+      <div className="legend">
         <span><i className="energy-pv" />Solar PV</span>
         <span><i className="energy-load" />House load</span>
         <span><i className="power-battery" />Battery (BMS)</span>
       </div>
-      <small className="energy-note centered">
+      <small className="note">
         {day ? 'Averaged every 5 minutes on the server. Tap or hover for exact values.' : 'No power history recorded for this day.'}
       </small>
     </section>
   )
 }
 
-function InfoCard({ title, rows }: { title: string; rows: [string, string][] }) {
+function InfoCard({ title, tone, wide, rows }: { title: string; tone?: string; wide?: boolean; rows: [string, string][] }) {
   return (
-    <section className="side-panel info-card">
-      <h3>{title}</h3>
+    <section className={`card info-card ${wide ? 'wide' : ''}`}>
+      <h3><i className={`swatch ${tone ?? ''}`} />{title}</h3>
       <dl>
         {rows.map(([label, value]) => (
           <div key={label}>
@@ -1084,6 +1052,12 @@ function InfoCard({ title, rows }: { title: string; rows: [string, string][] }) 
     </section>
   )
 }
+
+const FLOW_STATES = {
+  pv: { in: 'producing', out: '', '': 'idle' },
+  battery: { in: 'discharging', out: 'charging', '': 'idle' },
+  load: { in: '', out: '', '': 'idle' },
+} as const
 
 function InverterView({ data, bms, history, powerDays, onShowPowerDate, now }: {
   data: InverterData | null
@@ -1101,138 +1075,137 @@ function InverterView({ data, bms, history, powerDays, onShowPowerDate, now }: {
   // The BMS measures the pack itself; the inverter's battery reading is only a fallback
   const batteryWatts = bms?.power ?? data?.battery_power
   const pvPeakToday = history?.days[localDateString()]?.pvPeak
-  const lines = [
-    { kind: 'pv' as const, d: 'M118 112 H278 Q290 112 290 124 V170', watts: data?.pv_power },
-    { kind: 'battery' as const, d: 'M118 360 H278 Q290 360 290 348 V270', watts: batteryWatts },
-    { kind: 'load' as const, d: 'M482 360 H322 Q310 360 310 348 V270', watts: data?.load_power },
-  ]
+  const nodes = [
+    { kind: 'pv' as const, label: 'Solar PV', d: 'M114 80 H262 Q272 80 272 90 V156', watts: data?.pv_power },
+    { kind: 'battery' as const, label: 'Battery', d: 'M114 320 H262 Q272 320 272 310 V244', watts: batteryWatts },
+    { kind: 'load' as const, label: 'House load', d: 'M446 320 H298 Q288 320 288 310 V244', watts: data?.load_power },
+  ].map(node => {
+    const direction = flowDirection(node.kind, node.watts)
+    return { ...node, direction, state: FLOW_STATES[node.kind][direction] }
+  })
+  const [pv, battery, load] = nodes
 
   return (
     <div className="inverter-view">
-      <section className="pack-panel flow-panel">
-        <div className="section-heading">
-          <div>
-            <span className="eyebrow">ECG Solax 12kW · 72260718000013</span>
-            <h2>Energy flow</h2>
-          </div>
-          <div className="inverter-status">
-            <span>{age !== null ? `Last ${age}s ago` : 'No reading yet'}</span>
+      <div className="inverter-top">
+        <section className="card flow-panel">
+          <div className="panel-header">
+            <div>
+              <span className="eyebrow">ECG Solax 12kW · {age !== null ? `${age}s ago` : 'no reading yet'}</span>
+              <h2>Energy flow</h2>
+            </div>
             <StatusPill label={status.label} tone={status.tone} />
           </div>
-        </div>
 
-        <svg className="flow-diagram" viewBox="0 0 600 440" role="img" aria-label="Energy flow between solar, battery, house and grid">
-          <path className="flow-line grid-line" d="M482 112 H322 Q310 112 310 124 V170" />
-          {lines.map(line => (
-            <g key={line.kind}>
-              <path className={`flow-line ${line.kind}-line`} d={line.d} />
-              <path className={`flow-dots ${line.kind}-line ${flowDirection(line.kind, line.watts)}`} d={line.d} />
+          <svg className="flow-diagram" viewBox="0 0 560 400" role="img" aria-label="Energy flow between solar, battery, house and grid">
+            <path className="flow-line grid-line" d="M446 80 H298 Q288 80 288 90 V156" />
+            {nodes.map(node => (
+              <g key={node.kind}>
+                <path className="flow-line" d={node.d} />
+                <path className={`flow-dots ${node.kind}-line ${node.direction}`} d={node.d} />
+              </g>
+            ))}
+
+            <g className="inverter-box">
+              <rect x="240" y="156" width="80" height="88" rx="14" />
+              <rect className="inverter-screen" x="258" y="174" width="44" height="22" rx="4" />
+              <circle cx="280" cy="220" r="5" />
             </g>
-          ))}
 
-          <rect x="258" y="166" width="84" height="108" rx="10" className="inverter-box" />
-          <rect x="272" y="178" width="56" height="84" rx="6" className="inverter-face" />
-          <rect x="295" y="192" width="10" height="18" rx="4" className="inverter-screen" />
+            <g className={`flow-node pv ${pv.direction ? 'active' : ''}`} transform="translate(80 80)">
+              <circle r="34" />
+              <g className="glyph"><circle r="6" /><path d="M0 -14V-10M0 10V14M-14 0H-10M10 0H14M-10 -10L-7.5 -7.5M7.5 7.5L10 10M-10 10L-7.5 7.5M7.5 -7.5L10 -10" /></g>
+            </g>
+            <g className="flow-node grid" transform="translate(480 80)">
+              <circle r="34" />
+              <g className="glyph"><path d="M-8 13L-2 -13H2L8 13M-5 1H5M-11 -6H11M-6.5 7H6.5" /></g>
+            </g>
+            <g className={`flow-node battery ${battery.direction ? 'active' : ''}`} transform="translate(80 320)">
+              <circle className="soc-track" r="42" />
+              <circle className="soc-ring" r="42" pathLength={100} strokeDasharray={`${soc} 100`} transform="rotate(-90)" />
+              <circle r="34" />
+              <g className="glyph">
+                <rect x="-11" y="-6.5" width="20" height="13" rx="2.5" />
+                <path d="M11.5 -2.5V2.5" />
+                <rect className="glyph-fill" x="-8" y="-3.5" width={(16 * soc) / 100} height="7" rx="1" />
+              </g>
+            </g>
+            <g className={`flow-node load ${load.direction ? 'active' : ''}`} transform="translate(480 320)">
+              <circle r="34" />
+              <g className="glyph"><path d="M-11 -1L0 -11L11 -1M-8 -3.5V11H8V-3.5M-2.5 11V4H2.5V11" /></g>
+            </g>
 
-          <g transform="translate(40 60)">
-            <polygon points="10,30 60,0 90,20 40,52" className="pv-panel" />
-            <rect x="44" y="50" width="6" height="18" className="icon-stand" />
-          </g>
-          <text className="flow-value" x="150" y="78">{watts(data?.pv_power)}</text>
-          <text className="flow-label" x="150" y="99">Solar PV</text>
+            <g className="flow-text">
+              <text className="flow-label" x="130" y="42">{pv.label}<tspan dx="8">{pv.state}</tspan></text>
+              <text className="flow-value" x="130" y="68">{watts(pv.watts)}</text>
+              <text className="flow-label end" x="430" y="42">Grid<tspan dx="8">off-grid</tspan></text>
+              <text className="flow-value end" x="430" y="68">0 W</text>
+              <text className="flow-value" x="130" y="354">{watts(battery.watts)}</text>
+              <text className="flow-label" x="130" y="378">{battery.label}<tspan dx="8">{battery.state}</tspan></text>
+              <text className="flow-value end" x="430" y="354">{watts(load.watts)}</text>
+              <text className="flow-label end" x="430" y="378">{load.label}<tspan dx="8">{load.state}</tspan></text>
+            </g>
+            <text className="flow-soc" x="80" y="392">{formatNumber(bms?.soc ?? data?.battery_soc)}%</text>
+          </svg>
 
-          <g transform="translate(500 40)" className="icon-outline">
-            <path d="M30 0 L14 80 M30 0 L46 80 M20 50 H40 M17 65 H43 M24 25 H36 M8 22 H52 M22 35 L40 50 M38 35 L20 50" />
-          </g>
-          <text className="flow-value end" x="482" y="78">Off-grid</text>
-          <text className="flow-label end" x="482" y="99">Grid</text>
+          <dl className="flow-readout">
+            {nodes.map(node => (
+              <div className={node.kind} key={node.kind}>
+                <dt>{node.label} <span>{node.state}</span></dt>
+                <dd>{watts(node.watts)}</dd>
+              </div>
+            ))}
+            <div>
+              <dt>Grid <span>off-grid</span></dt>
+              <dd>0 W</dd>
+            </div>
+          </dl>
+        </section>
 
-          <rect x="62" y="318" width="52" height="66" rx="6" className="battery-shell" />
-          <rect x="62" y={384 - (66 * soc) / 100} width="52" height={(66 * soc) / 100} rx="6" className="battery-fill" />
-          <text className="flow-value" x="150" y="326">{watts(batteryWatts)}</text>
-          <text className="flow-label" x="150" y="347">Battery{bms ? ' (BMS)' : ''}</text>
-          <text className="flow-soc" x="150" y="384">
-            SOC {formatNumber(bms?.soc ?? data?.battery_soc)}% · {batteryWatts === undefined ? '--' : batteryWatts > 10 ? 'charging' : batteryWatts < -10 ? 'discharging' : 'idle'}
-          </text>
-
-          <g transform="translate(500 310)" className="icon-outline">
-            <polygon points="10,30 40,8 70,30 70,70 10,70" />
-            <rect x="34" y="54" width="12" height="16" />
-          </g>
-          <text className="flow-value end" x="482" y="326">{watts(data?.load_power)}</text>
-          <text className="flow-label end" x="482" y="347">House load</text>
-        </svg>
-      </section>
-
-      <div className="info-cards">
-        <InfoCard title="General information" rows={[
-          ['Device SN', '72260718000013'],
-          ['Model', 'CFN12KS-AH2'],
-          ['Connection', 'ESP32 Bluetooth'],
-          ['Last update', age !== null ? `${age}s ago` : '--'],
-        ]} />
-        <InfoCard title="PV information" rows={[
-          // Rows fill two columns left to right: PV1 on the left, PV2 on the right
-          ['PV1 voltage', `${formatNumber(data?.pv1_voltage, 1)}V`],
-          ['PV2 voltage', `${formatNumber(data?.pv2_voltage, 1)}V`],
-          ['PV1 current', `${formatNumber(data?.pv1_current, 2)}A`],
-          ['PV2 current', `${formatNumber(data?.pv2_current, 2)}A`],
-          ['PV1 power', `${formatNumber(data?.pv1_power)}W`],
-          ['PV2 power', `${formatNumber(data?.pv2_power)}W`],
-          ['Total PV power', `${formatNumber(data?.pv_power)}W`],
-          ['Peak PV today', pvPeakToday ? `${formatNumber(pvPeakToday.w)}W at ${pvPeakToday.at}` : '--'],
-        ]} />
-        <InfoCard title="Battery information" rows={[
-          ['Battery power (BMS)', bms ? `${formatNumber(bms.power)}W` : '--'],
-          ['Battery power (inverter)', `${formatNumber(data?.battery_power)}W`],
-          ['Battery voltage', `${formatNumber(data?.battery_voltage, 1)}V`],
-          ['Battery current', `${formatNumber(data?.battery_current, 1)}A`],
-          ['SOC (BMS)', bms ? `${formatNumber(bms.soc)}%` : '--'],
-          ['SOC (inverter est.)', `${formatNumber(data?.battery_soc)}%`],
-          ['Temperature (BMS)', bms ? `${formatNumber(bms.temp1, 1)}C / ${formatNumber(bms.temp2, 1)}C` : '--'],
-        ]} />
-        <InfoCard title="Load information" rows={[
-          ['Load power', `${formatNumber(data?.load_power)}W`],
-          ['Output voltage', `${formatNumber(data?.load_voltage, 1)}V`],
-          ['Output frequency', `${formatNumber(data?.load_frequency, 2)}Hz`],
-        ]} />
-        <InfoCard title="Energy" rows={[
-          ['PV today', `${formatNumber(data?.pv_energy_today, 2)}kWh`],
-          ['PV total', `${formatNumber(data?.pv_energy_total, 2)}kWh`],
-          ['Load today', `${formatNumber(data?.load_energy_today, 2)}kWh`],
-          ['Load total', `${formatNumber(data?.load_energy_total, 2)}kWh`],
-        ]} />
-        <InfoCard title="Grid information" rows={[
-          ['Grid', 'Off-grid'],
-          ['Grid power', '0W'],
-        ]} />
+        <div className="info-cards">
+          <InfoCard title="PV strings" tone="pv" wide rows={[
+            // Rows fill two columns left to right: PV1 on the left, PV2 on the right
+            ['PV1 voltage', `${formatNumber(data?.pv1_voltage, 1)} V`],
+            ['PV2 voltage', `${formatNumber(data?.pv2_voltage, 1)} V`],
+            ['PV1 current', `${formatNumber(data?.pv1_current, 2)} A`],
+            ['PV2 current', `${formatNumber(data?.pv2_current, 2)} A`],
+            ['PV1 power', `${formatNumber(data?.pv1_power)} W`],
+            ['PV2 power', `${formatNumber(data?.pv2_power)} W`],
+            ['Total PV power', `${formatNumber(data?.pv_power)} W`],
+            ['Peak today', pvPeakToday ? `${formatNumber(pvPeakToday.w)} W at ${pvPeakToday.at}` : '--'],
+          ]} />
+          <InfoCard title="Battery" tone="battery" rows={[
+            ['Power (BMS)', bms ? `${formatNumber(bms.power)} W` : '--'],
+            ['Power (inverter)', `${formatNumber(data?.battery_power)} W`],
+            ['Voltage', `${formatNumber(data?.battery_voltage, 1)} V`],
+            ['Current', `${formatNumber(data?.battery_current, 1)} A`],
+            ['SOC (BMS)', bms ? `${formatNumber(bms.soc)}%` : '--'],
+            ['SOC (inverter est.)', `${formatNumber(data?.battery_soc)}%`],
+            ['Temperature (BMS)', bms ? `${formatNumber(bms.temp1, 1)} / ${formatNumber(bms.temp2, 1)} °C` : '--'],
+          ]} />
+          <InfoCard title="Output" tone="load" rows={[
+            ['Load power', `${formatNumber(data?.load_power)} W`],
+            ['Voltage', `${formatNumber(data?.load_voltage, 1)} V`],
+            ['Frequency', `${formatNumber(data?.load_frequency, 2)} Hz`],
+          ]} />
+          <InfoCard title="Inverter counters" rows={[
+            ['PV today', `${formatNumber(data?.pv_energy_today, 2)} kWh`],
+            ['PV total', `${formatNumber(data?.pv_energy_total, 2)} kWh`],
+            ['Load today', `${formatNumber(data?.load_energy_today, 2)} kWh`],
+            ['Load total', `${formatNumber(data?.load_energy_total, 2)} kWh`],
+          ]} />
+          <InfoCard title="Device" rows={[
+            ['Serial number', '72260718000013'],
+            ['Model', 'CFN12KS-AH2'],
+            ['Connection', 'ESP32 Bluetooth'],
+            ['Last update', age !== null ? `${age}s ago` : '--'],
+          ]} />
+        </div>
       </div>
 
       <EnergyPanel history={history} />
       <PowerPanel days={powerDays} onShowDate={onShowPowerDate} />
     </div>
-  )
-}
-
-function TrendsPanel({ data, totalSoc, totalPower }: { data: PackData | undefined; totalSoc: number | null; totalPower: number }) {
-  return (
-    <aside className="side-panel trends-panel">
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">Live snapshot</span>
-          <h3>Battery readings</h3>
-        </div>
-      </div>
-      <div className="trend-list">
-        <div><span>Pack voltage</span><i /><strong>{data ? `${formatNumber(data.voltage, 2)}V` : '--'}</strong></div>
-        <div><span>Pack current</span><i /><strong>{data ? `${data.current > 0 ? '+' : ''}${formatNumber(data.current, 1)}A` : '--'}</strong></div>
-        <div><span>Temperature</span><i /><strong>{data ? `${formatNumber(data.temp1, 1)}C` : '--'}</strong></div>
-      </div>
-      <div className="trend-grid">
-        <MetricTile label="SOC" value={totalSoc !== null ? `${totalSoc}%` : '--'} />
-        <MetricTile label="Net power" value={`${formatNumber(totalPower)}W`} />
-      </div>
-    </aside>
   )
 }
 
@@ -1410,7 +1383,6 @@ export default function App() {
     ? livePacks.reduce((sum, pack) => sum + pack.voltage, 0) / livePacks.length
     : null
   const totalCapacity = livePacks.reduce((sum, pack) => sum + pack.capacity, 0)
-  const onlinePacks = PACKS.filter(name => displayPacks[name] && !isStale(displayPacks[name], now)).length
   const connectionTone = status === 'Connected' ? 'good' : status === 'Connecting...' || status === 'Reconnecting...' ? 'warning' : 'danger'
   const connectionLabel = status === 'Connected' ? 'MQTT connected' : status
 
@@ -1435,13 +1407,6 @@ export default function App() {
       <>
       <BatteryDeck averageVoltage={averageVoltage} totalSoc={totalSoc} totalCurrent={totalCurrent} totalPower={totalPower} remainingAh={totalCapacity} weather={weather} weatherStatus={weatherStatus} />
 
-      <section className="summary-grid" aria-label="Battery summary">
-        <MetricTile label="SOC" value={totalSoc !== null ? `${totalSoc}%` : '--'} helper="State of charge" tone={totalSoc !== null && totalSoc < 20 ? 'danger' : 'good'} />
-        <MetricTile label="Total battery power" value={`${totalPower > 0 ? '+' : ''}${formatNumber(totalPower)}W`} helper="From BMS pack power" />
-        <MetricTile label="Remaining" value={`${formatNumber(totalCapacity, 1)}Ah / ${TOTAL_BATTERY_CAPACITY_AH}Ah`} helper="Remaining / total capacity" />
-        <MetricTile label="Online packs" value={`${onlinePacks}/${PACKS.length}`} helper="Fresh within 120s" />
-      </section>
-
       <InverterPanel data={inverter} now={now} />
 
       <div className="dashboard-grid">
@@ -1452,10 +1417,7 @@ export default function App() {
           onSelect={setSelectedView}
           selectedView={selectedView}
         />
-        <div className="sidebar">
-          <AlertsPanel packs={displayPacks} now={now} />
-          <TrendsPanel data={selectedPackData} totalSoc={totalSoc} totalPower={totalPower} />
-        </div>
+        <AlertsPanel packs={displayPacks} now={now} />
       </div>
       </>
       )}
