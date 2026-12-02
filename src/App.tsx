@@ -544,7 +544,7 @@ function AlertsPanel({ packs, now }: { packs: PackMap; now: number }) {
 }
 
 function InverterPanel({ data, now }: { data: InverterData | null; now: number }) {
-  const age = data ? Math.floor((now - data.updatedAt) / 1000) : null
+  const age = data ? Math.max(0, Math.floor((now - data.updatedAt) / 1000)) : null
   const stale = age !== null && age > STALE_SECONDS
   const status = !data ? { label: 'Waiting', tone: 'muted' } : stale ? { label: 'Stale', tone: 'danger' } : { label: 'Live', tone: 'good' }
   const batteryPower = data?.battery_power ?? null
@@ -1078,7 +1078,7 @@ function InverterView({ data, bms, history, powerDays, onShowPowerDate, now }: {
   onShowPowerDate: (date: string) => void
   now: number
 }) {
-  const age = data ? Math.floor((now - data.updatedAt) / 1000) : null
+  const age = data ? Math.max(0, Math.floor((now - data.updatedAt) / 1000)) : null
   const stale = age !== null && age > STALE_SECONDS
   const status = !data ? { label: 'Waiting', tone: 'muted' } : stale ? { label: 'Stale', tone: 'danger' } : { label: 'Live', tone: 'good' }
   const watts = (value: number | undefined) => (value === undefined ? '-- W' : `${Math.round(Math.abs(value))} W`)
@@ -1095,6 +1095,13 @@ function InverterView({ data, bms, history, powerDays, onShowPowerDate, now }: {
     return { ...node, direction, state: FLOW_STATES[node.kind][direction] }
   })
   const [pv, battery, load] = nodes
+  // Same corners as the diagram: PV and grid on top, battery and house below
+  const readout = (node: (typeof nodes)[number]) => (
+    <div className={node.kind} key={node.kind}>
+      <dt>{node.label} <span>{node.state}</span></dt>
+      <dd>{watts(node.watts)}</dd>
+    </div>
+  )
 
   return (
     <div className="inverter-view">
@@ -1160,16 +1167,13 @@ function InverterView({ data, bms, history, powerDays, onShowPowerDate, now }: {
           </svg>
 
           <dl className="flow-readout">
-            {nodes.map(node => (
-              <div className={node.kind} key={node.kind}>
-                <dt>{node.label} <span>{node.state}</span></dt>
-                <dd>{watts(node.watts)}</dd>
-              </div>
-            ))}
+            {readout(pv)}
             <div>
               <dt>Grid <span>off-grid</span></dt>
               <dd>0 W</dd>
             </div>
+            {readout(battery)}
+            {readout(load)}
           </dl>
         </section>
 
