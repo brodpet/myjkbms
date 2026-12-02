@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import mqtt from 'mqtt'
 import './App.css'
 
@@ -1036,7 +1036,19 @@ function PowerPanel({ days, onShowDate }: { days: Record<string, PowerDay>; onSh
   )
 }
 
-function InfoCard({ title, tone, wide, rows }: { title: string; tone?: string; wide?: boolean; rows: [string, string][] }) {
+function HiddenValue({ value, label }: { value: string; label: string }) {
+  const [shown, setShown] = useState(false)
+  return (
+    <span className="hidden-value">
+      <span>{shown ? value : '••••••••'}</span>
+      <button type="button" onClick={() => setShown(current => !current)} aria-label={`${shown ? 'Hide' : 'Show'} ${label.toLowerCase()}`}>
+        {shown ? 'Hide' : 'Show'}
+      </button>
+    </span>
+  )
+}
+
+function InfoCard({ title, tone, wide, rows }: { title: string; tone?: string; wide?: boolean; rows: [string, ReactNode][] }) {
   return (
     <section className={`card info-card ${wide ? 'wide' : ''}`}>
       <h3><i className={`swatch ${tone ?? ''}`} />{title}</h3>
@@ -1194,7 +1206,7 @@ function InverterView({ data, bms, history, powerDays, onShowPowerDate, now }: {
             ['Load total', `${formatNumber(data?.load_energy_total, 2)} kWh`],
           ]} />
           <InfoCard title="Device" rows={[
-            ['Serial number', '72260718000013'],
+            ['Serial number', <HiddenValue value="72260718000013" label="Serial number" />],
             ['Model', 'CFN12KS-AH2'],
             ['Connection', 'ESP32 Bluetooth'],
             ['Last update', age !== null ? `${age}s ago` : '--'],

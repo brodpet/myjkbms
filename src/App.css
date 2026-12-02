@@ -895,6 +895,33 @@ dd {
   text-align: right;
 }
 
+.hidden-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.hidden-value button {
+  padding: 3px 10px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font: 500 12px/1.4 var(--font);
+  cursor: pointer;
+  transition: color 150ms var(--ease), border-color 150ms var(--ease);
+}
+
+.hidden-value button:hover {
+  color: var(--ink);
+  border-color: var(--faint);
+}
+
+.hidden-value button:active {
+  transform: translateY(1px);
+}
+
 .swatch {
   width: 10px;
   height: 10px;
